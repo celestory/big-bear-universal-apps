@@ -5,7 +5,7 @@
     "name": "Celestory & Voltask",
     "description": "The all-in-one no-code platform for interactive storytelling and Voltask automation engine. Paid license required, no free tier available.\nPurchase a license at https://celestory.io/pricing.\nHere is the installation guide: https://documentation.celestory.io/en/article/celestoryvoltask-self-host-11855bd/",
     "tagline": "No-code interactive storytelling & automation",
-    "version": "1.1.3",
+    "version": "1.1.4",
     "author": "Celestory",
     "developer": "celestory",
     "category": "Development",
@@ -13,7 +13,7 @@
     "homepage": "https://www.celestory.io",
     "source": "big-bear-universal",
     "created": "2025-10-27T02:42:00Z",
-    "updated": "2026-06-05T19:26:05.232Z"
+    "updated": "2026-12-17T00:00:00.000Z"
   },
   "visual": {
     "icon": "https://storage.googleapis.com/voltask-assets/celestory.png",
@@ -29,7 +29,10 @@
     "support": "https://github.com/celestory/celestory/issues"
   },
   "technical": {
-    "architectures": ["amd64", "arm64"],
+    "architectures": [
+      "amd64",
+      "arm64"
+    ],
     "platform": "linux",
     "main_service": "gateway",
     "default_port": "1500",
@@ -39,58 +42,112 @@
   "deployment": {
     "environment_variables": [
       {
-        "name": "ADMIN_USERNAME",
-        "default": "admin@celestory.io",
-        "description": "Main Admin Username",
+        "name": "PUBLIC_URL",
+        "default": "http://localhost:1500",
+        "description": "Public origin of the gateway, no trailing slash and no path (e.g. https://celestory.example.com). Feeds the hub ORIGIN, API ORIGIN/CORS, auth callback and Voltask webhook/approval URLs.",
         "required": true
       },
       {
-        "name": "ADMIN_PASSWORD",
+        "name": "DB_PASSWORD",
         "default": "",
-        "description": "Main Admin Password",
-        "required": true
-      },
-      {
-        "name": "VOLTASK_ADMIN_EMAIL",
-        "default": "admin@voltask.tech",
-        "description": "Voltask Admin Email",
-        "required": true
-      },
-      {
-        "name": "VOLTASK_ADMIN_PASSWORD",
-        "default": "",
-        "description": "Voltask Admin Password",
+        "description": "PostgreSQL password, used by db, auth, hub, api, voltask and orchestrator. Only applied when the database is first created. Generate with: openssl rand -hex 32 (hex only). No default: set your own.",
         "required": true
       },
       {
         "name": "AUTH_AUTHORITY_SECRET",
         "default": "",
-        "description": "JWT Authority Secret",
+        "description": "Authority secret shared by auth, hub and api. Generate with: openssl rand -hex 32 (hex only). No default: set your own.",
         "required": true
       },
       {
-        "name": "API_ORIGIN",
-        "default": "http://localhost:1500/celestory/api",
-        "description": "Full URL to the API service (e.g. http://yourdomain.com/celestory/api)",
+        "name": "HUB_ADMIN_USERNAME",
+        "default": "admin@celestory.io",
+        "description": "Hub admin e-mail",
         "required": true
       },
       {
-        "name": "AUTH_REDIRECT_URI",
-        "default": "http://localhost:1500/celestory/callback",
-        "description": "Full URL for authentication callback (e.g. http://yourdomain.com/celestory/callback)",
+        "name": "HUB_ADMIN_PASSWORD",
+        "default": "",
+        "description": "Hub admin password. Generate with: openssl rand -hex 32 (hex only). No default: set your own.",
         "required": true
       },
       {
-        "name": "HUB_ORIGIN",
-        "default": "http://localhost:1500/hub",
-        "description": "Full URL to the Hub service (e.g. http://yourdomain.com/hub)",
+        "name": "VOLTASK_PREMISE_USER_EMAIL",
+        "default": "admin@voltask.tech",
+        "description": "Voltask admin e-mail",
         "required": true
       },
       {
-        "name": "VOLTASK_WEBHOOK_URL",
-        "default": "http://localhost:1500/voltask",
-        "description": "Full URL for Voltask webhooks (e.g. http://yourdomain.com/voltask)",
+        "name": "VOLTASK_PREMISE_USER_PASSWORD",
+        "default": "",
+        "description": "Voltask admin password. Generate with: openssl rand -hex 32 (hex only). No default: set your own.",
         "required": true
+      },
+      {
+        "name": "VOLTASK_CREDITS_SECRET",
+        "default": "",
+        "description": "Voltask credits secret (read from Voltask 1.1.0). Generate with: openssl rand -hex 32 (hex only). No default: set your own.",
+        "required": true
+      },
+      {
+        "name": "VOLTASK_INTERNAL_SECRET",
+        "default": "",
+        "description": "Secret shared by voltask, plugins-bun and plugins-deno (read from Voltask 1.1.0). Generate with: openssl rand -hex 32 (hex only). No default: set your own.",
+        "required": true
+      },
+      {
+        "name": "VOLTASK_APPROVAL_SECRET",
+        "default": "",
+        "description": "Orchestrator approval secret for the waitForApproval block (read from Voltask 1.1.0). Generate with: openssl rand -hex 32 (hex only). No default: set your own.",
+        "required": true
+      },
+      {
+        "name": "CELESTORY_GATEWAY_TAG",
+        "default": "1.1.2",
+        "description": "celestory/gateway image tag",
+        "required": false
+      },
+      {
+        "name": "CELESTORY_FRONTEND_TAG",
+        "default": "1.1.4",
+        "description": "celestory/frontend image tag",
+        "required": false
+      },
+      {
+        "name": "CELESTORY_API_TAG",
+        "default": "1.1.3",
+        "description": "celestory/api image tag",
+        "required": false
+      },
+      {
+        "name": "CELESTORY_AUTH_TAG",
+        "default": "1.1.1",
+        "description": "celestory/auth image tag",
+        "required": false
+      },
+      {
+        "name": "CELESTORY_GENERATOR_TAG",
+        "default": "1.1.2",
+        "description": "celestory/generator image tag",
+        "required": false
+      },
+      {
+        "name": "CELESTORY_HUB_TAG",
+        "default": "1.1.0",
+        "description": "celestory/hub image tag",
+        "required": false
+      },
+      {
+        "name": "VOLTASK_VERSION",
+        "default": "1.0.8",
+        "description": "Tag of the voltask, voltask-orchestrator, voltask-plugins-bun and voltask-plugins-deno images",
+        "required": false
+      },
+      {
+        "name": "POSTGRES_IMAGE_TAG",
+        "default": "1.0.0",
+        "description": "celestory/postgres image tag",
+        "required": false
       }
     ],
     "volumes": [
@@ -105,6 +162,10 @@
       {
         "container": "/var/lib/postgresql/data",
         "description": "PostgreSQL data"
+      },
+      {
+        "container": "/app/keys",
+        "description": "Auth signing keys (copied into /app/dist/certs at start)"
       }
     ],
     "ports": [
@@ -119,7 +180,11 @@
   "ui": {
     "scheme": "http",
     "path": "",
-    "tips": {}
+    "tips": {
+      "before_install": {
+        "en_us": "Before installing, generate one value per secret with `openssl rand -hex 32` (hex only) and set it: DB_PASSWORD (db, auth, hub, api, voltask, orchestrator), AUTH_AUTHORITY_SECRET (auth API_AUTHORITY_SECRET, hub, api), HUB_ADMIN_PASSWORD, VOLTASK_PREMISE_USER_PASSWORD, VOLTASK_CREDITS_SECRET, VOLTASK_INTERNAL_SECRET (voltask, plugins-bun, plugins-deno) and VOLTASK_APPROVAL_SECRET. No secret has a default. Replace http://localhost:1500 by the public origin of the gateway (without /hub) in the hub ORIGIN, api ORIGIN/CORS, auth SELF_HOSTED_REDIRECT_URI and Voltask URLs. Installation guide: https://documentation.celestory.io/en/article/celestoryvoltask-self-host-11855bd/"
+      }
+    }
   },
   "compatibility": {
     "casaos": {
@@ -128,25 +193,33 @@
       "volume_mappings": {
         "celestory-project-files": "/DATA/AppData/$AppID/projectFiles",
         "celestory-voltask-uploads": "/DATA/AppData/$AppID/uploads",
-        "celestory-postgres-data": "/DATA/AppData/$AppID/db"
+        "celestory-postgres-data": "/DATA/AppData/$AppID/db",
+        "celestory-auth-keys": "/DATA/AppData/$AppID/auth-keys"
       },
       "port": "1500"
     },
     "portainer": {
       "supported": true,
       "template_type": 2,
-      "categories": ["BigBearCasaOS", "selfhosted"],
+      "categories": [
+        "BigBearCasaOS",
+        "selfhosted"
+      ],
       "administrator_only": false,
       "port": "1500"
     },
     "runtipi": {
       "supported": true,
       "tipi_version": 1,
-      "supported_architectures": ["amd64", "arm64"],
+      "supported_architectures": [
+        "amd64",
+        "arm64"
+      ],
       "volume_mappings": {
         "celestory-project-files": "projectFiles",
         "celestory-voltask-uploads": "uploads",
-        "celestory-postgres-data": "db"
+        "celestory-postgres-data": "db",
+        "celestory-auth-keys": "auth-keys"
       },
       "port": "1500"
     },
@@ -167,7 +240,8 @@
       "volume_mappings": {
         "celestory-project-files": "projectFiles",
         "celestory-voltask-uploads": "uploads",
-        "celestory-postgres-data": "db"
+        "celestory-postgres-data": "db",
+        "celestory-auth-keys": "auth-keys"
       },
       "port": "1500"
     }
