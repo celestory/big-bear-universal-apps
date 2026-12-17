@@ -6,6 +6,11 @@
 #   DB_PASSWORD, AUTH_AUTHORITY_SECRET, HUB_ADMIN_PASSWORD, VOLTASK_PREMISE_USER_PASSWORD,
 #   VOLTASK_CREDITS_SECRET, VOLTASK_INTERNAL_SECRET, VOLTASK_APPROVAL_SECRET
 # and PUBLIC_URL to the public origin of the gateway (no trailing slash, no path).
+# A service whose secret is empty (or whose database URL has an empty password) refuses to
+# start and logs which variable is missing: each guard checks the values that service receives.
+#
+# Updating an existing install: DB_PASSWORD must be the password the database was created with
+# (celestory_postgres_password_ before this version), or change it first with ALTER USER.
 #
 # The gateway is the only published port: http://<host>:1500/{celestory,voltask,hub}/
 # The database has no host port on purpose: it is only reachable inside the stack.
@@ -68,6 +73,9 @@ services:
   hub:
     image: celestory/hub:${CELESTORY_HUB_TAG:-1.1.0}
     container_name: celestory-hub
+    # Refuse to start while a secret is empty (see header), then run the image's own entrypoint and command.
+    entrypoint: ["sh", "-c", "for v in AUTH_AUTHORITY_SECRET ADMIN_PASSWORD DB_VOLTASK_URL DB_HUB_URL DB_CELESTORY_URL; do x=$$(printenv $$v); case \"$$x\" in \"\"|*:@*) echo \"celestory: $$v is empty, set it (openssl rand -hex 32)\" >&2; exit 1;; esac; done; exec \"$$@\"", "guard", "docker-entrypoint.sh"]
+    command: ["sh", "-c", "pnpm kysely:migrate latest && node build/index.js"]
     environment:
       PORT: 1402
       # Client mode: licences are imported from the SuperHub. Never true on a customer install.
@@ -112,6 +120,9 @@ services:
   api:
     image: celestory/api:${CELESTORY_API_TAG:-1.1.3}
     container_name: celestory-api
+    # Refuse to start while a secret is empty (see header), then run the image's own entrypoint and command.
+    entrypoint: ["sh", "-c", "for v in AUTH_AUTHORITY_SECRET DB_URL; do x=$$(printenv $$v); case \"$$x\" in \"\"|*:@*) echo \"celestory: $$v is empty, set it (openssl rand -hex 32)\" >&2; exit 1;; esac; done; exec \"$$@\"", "guard", "docker-entrypoint.sh"]
+    command: ["sh", "-c", "yarn sequelize db:migrate && yarn start-production"]
     volumes:
       - celestory-project-files:/app/projectFiles
     environment:
@@ -163,6 +174,8 @@ services:
   auth:
     image: celestory/auth:${CELESTORY_AUTH_TAG:-1.1.1}
     container_name: celestory-auth
+    # Refuse to start while a secret is empty (see header), then run the image's own entrypoint and command.
+    entrypoint: ["sh", "-c", "for v in DB_PASSWORD API_AUTHORITY_SECRET; do x=$$(printenv $$v); case \"$$x\" in \"\"|*:@*) echo \"celestory: $$v is empty, set it (openssl rand -hex 32)\" >&2; exit 1;; esac; done; exec \"$$@\"", "guard", "docker-entrypoint.sh"]
     # Signing keys persist in celestory-auth-keys and are copied into /app/dist/certs at start,
     # so tokens survive a restart or an update. The volume is not mounted on /app/dist/certs
     # itself: that folder ships public_license.pem in the image, which a bind mount would hide.
@@ -215,6 +228,9 @@ services:
   voltask:
     image: celestory/voltask:${VOLTASK_VERSION:-1.0.8}
     container_name: celestory-voltask
+    # Refuse to start while a secret is empty (see header), then run the image's own entrypoint and command.
+    entrypoint: ["sh", "-c", "for v in DATABASE_URL ORCHESTRATOR_DATABASE_URL PREMISE_USER_PASSWORD VOLTASK_CREDITS_SECRET VOLTASK_INTERNAL_SECRET; do x=$$(printenv $$v); case \"$$x\" in \"\"|*:@*) echo \"celestory: $$v is empty, set it (openssl rand -hex 32)\" >&2; exit 1;; esac; done; exec \"$$@\"", "guard", "/usr/local/bin/docker-entrypoint.sh"]
+    command: ["sh", "-c", "bun packages/voltask/src/scripts/migrate.ts latest && bun packages/voltask/dist/index.js"]
     environment:
       PORT: 1401
       WEBHOOK_URL: ${PUBLIC_URL:-http://localhost:1500}/voltask
@@ -279,6 +295,9 @@ services:
   plugins-bun:
     image: celestory/voltask-plugins-bun:${VOLTASK_VERSION:-1.0.8}
     container_name: celestory-plugins-bun
+    # Refuse to start while a secret is empty (see header), then run the image's own entrypoint and command.
+    entrypoint: ["sh", "-c", "for v in VOLTASK_INTERNAL_SECRET; do x=$$(printenv $$v); case \"$$x\" in \"\"|*:@*) echo \"celestory: $$v is empty, set it (openssl rand -hex 32)\" >&2; exit 1;; esac; done; exec \"$$@\"", "guard", "/usr/local/bin/docker-entrypoint.sh"]
+    command: ["bun", "run", "dist/index.js"]
     restart: unless-stopped
     environment:
       PORT: 8001
@@ -303,6 +322,9 @@ services:
   plugins-deno:
     image: celestory/voltask-plugins-deno:${VOLTASK_VERSION:-1.0.8}
     container_name: celestory-plugins-deno
+    # Refuse to start while a secret is empty (see header), then run the image's own entrypoint and command.
+    entrypoint: ["sh", "-c", "for v in VOLTASK_INTERNAL_SECRET; do x=$$(printenv $$v); case \"$$x\" in \"\"|*:@*) echo \"celestory: $$v is empty, set it (openssl rand -hex 32)\" >&2; exit 1;; esac; done; exec \"$$@\"", "guard", "/tini", "--", "docker-entrypoint.sh"]
+    command: ["run", "-A", "src/index.ts"]
     restart: unless-stopped
     environment:
       PORT: 8002
@@ -327,6 +349,9 @@ services:
   orchestrator:
     image: celestory/voltask-orchestrator:${VOLTASK_VERSION:-1.0.8}
     container_name: celestory-orchestrator
+    # Refuse to start while a secret is empty (see header), then run the image's own entrypoint and command.
+    entrypoint: ["sh", "-c", "for v in DATABASE_URL VOLTASK_APPROVAL_SECRET; do x=$$(printenv $$v); case \"$$x\" in \"\"|*:@*) echo \"celestory: $$v is empty, set it (openssl rand -hex 32)\" >&2; exit 1;; esac; done; exec \"$$@\"", "guard"]
+    command: ["sh", "-c", "/app/migrate -path /app/db/migrations -database \"$$DATABASE_URL\" up && /app/orchestrator"]
     # Let running executions finish on `docker compose down` / update (Docker default is 10 s).
     stop_grace_period: 45s
     environment:
@@ -356,6 +381,9 @@ services:
   db:
     image: celestory/postgres:${POSTGRES_IMAGE_TAG:-1.0.0}
     container_name: celestory-db
+    # Refuse to start while a secret is empty (see header), then run the image's own entrypoint and command.
+    entrypoint: ["sh", "-c", "for v in POSTGRES_PASSWORD; do x=$$(printenv $$v); case \"$$x\" in \"\"|*:@*) echo \"celestory: $$v is empty, set it (openssl rand -hex 32)\" >&2; exit 1;; esac; done; exec \"$$@\"", "guard", "docker-entrypoint.sh"]
+    command: ["postgres"]
     environment:
       POSTGRES_USER: celestory_admin
       # Only applied when the database is first created: on an existing install, keep the old
