@@ -13,7 +13,7 @@
     "homepage": "https://www.celestory.io",
     "source": "big-bear-universal",
     "created": "2025-10-27T02:42:00Z",
-    "updated": "2026-12-17T00:00:00.000Z"
+    "updated": "2026-12-18T00:00:00.000Z"
   },
   "visual": {
     "icon": "https://storage.googleapis.com/voltask-assets/celestory.png",
@@ -102,6 +102,42 @@
         "required": true
       },
       {
+        "name": "VOLTASK_LOCAL_CLIENT_ID",
+        "default": "",
+        "description": "Optional, sovereign monorepo auth image only: id of Voltask's seatless OAuth client (e.g. voltask_local). Set it together with VOLTASK_LOCAL_CLIENT_SECRET; leave both empty with the published 1.1.x images.",
+        "required": false
+      },
+      {
+        "name": "VOLTASK_LOCAL_CLIENT_SECRET",
+        "default": "",
+        "description": "Optional, sovereign monorepo auth image only: secret of Voltask's seatless client. Generate with: openssl rand -hex 24.",
+        "required": false
+      },
+      {
+        "name": "HUB_CLIENT_ID",
+        "default": "",
+        "description": "Optional, sovereign monorepo auth image only: id of the hub's seatless OAuth client (e.g. celestory_hub). Set it together with HUB_CLIENT_SECRET; leave both empty with the published 1.1.x images.",
+        "required": false
+      },
+      {
+        "name": "HUB_CLIENT_SECRET",
+        "default": "",
+        "description": "Optional, sovereign monorepo auth image only: secret of the hub's seatless client. Generate with: openssl rand -hex 24.",
+        "required": false
+      },
+      {
+        "name": "SOVEREIGN_OFFLINE",
+        "default": "false",
+        "description": "true = no outbound call (frontend and generator; sovereign monorepo images only, 1.1.x ignore it).",
+        "required": false
+      },
+      {
+        "name": "VOLTASK_DENO_SANDBOX_ALLOW_NET",
+        "default": "",
+        "description": "Hosts the strict Deno sandbox may reach, comma separated (Voltask 1.1.0+).",
+        "required": false
+      },
+      {
         "name": "CELESTORY_GATEWAY_TAG",
         "default": "1.1.2",
         "description": "celestory/gateway image tag",
@@ -182,7 +218,7 @@
     "path": "",
     "tips": {
       "before_install": {
-        "en_us": "Before installing, generate one value per secret with `openssl rand -hex 32` (hex only) and set it: DB_PASSWORD (db, auth, hub, api, voltask, orchestrator), AUTH_AUTHORITY_SECRET (auth API_AUTHORITY_SECRET, hub, api), HUB_ADMIN_PASSWORD, VOLTASK_PREMISE_USER_PASSWORD, VOLTASK_CREDITS_SECRET, VOLTASK_INTERNAL_SECRET (voltask, plugins-bun, plugins-deno) and VOLTASK_APPROVAL_SECRET. No secret has a default. Replace http://localhost:1500 by the public origin of the gateway (without /hub) in the hub ORIGIN, api ORIGIN/CORS, auth SELF_HOSTED_REDIRECT_URI and Voltask URLs. Installation guide: https://documentation.celestory.io/en/article/celestoryvoltask-self-host-11855bd/"
+        "en_us": "Before installing, generate one value per secret with `openssl rand -hex 32` (hex only) and set it: DB_PASSWORD (db, auth, hub, api, voltask, orchestrator), AUTH_AUTHORITY_SECRET (auth API_AUTHORITY_SECRET, hub, api), HUB_ADMIN_PASSWORD, VOLTASK_PREMISE_USER_PASSWORD, VOLTASK_CREDITS_SECRET, VOLTASK_INTERNAL_SECRET (voltask, plugins-bun, plugins-deno) and VOLTASK_APPROVAL_SECRET. No secret has a default. With the sovereign monorepo auth image only, you may also set VOLTASK_LOCAL_CLIENT_ID/_SECRET and HUB_CLIENT_ID/_SECRET (openssl rand -hex 24), both of each pair or neither. Updating: keep in DB_PASSWORD the password the database was created with. Replace http://localhost:1500 by the public origin of the gateway (without /hub) in the hub ORIGIN, api ORIGIN/CORS, auth SELF_HOSTED_REDIRECT_URI and Voltask URLs. Installation guide: https://documentation.celestory.io/en/article/celestoryvoltask-self-host-11855bd/"
       }
     }
   },

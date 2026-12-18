@@ -60,6 +60,9 @@ services:
       # are baked into the image at build time.
       CLOUD_API_URL: http://api
       ACCOUNT_API_URL: http://auth
+      # true hides the hosted-service links and every external call. Read at runtime by the sovereign
+      # monorepo frontend image only; 1.1.x ignores it.
+      SOVEREIGN_OFFLINE: ${SOVEREIGN_OFFLINE:-false}
     depends_on:
       api:
         condition: service_healthy
@@ -84,6 +87,11 @@ services:
       ORIGIN: ${PUBLIC_URL:-http://localhost:1500}
       AUTH_ORIGIN: http://auth
       AUTH_AUDIENCE: self_hosted
+      # OAuth client of the hub admin sign-in (password grant). Empty HUB_CLIENT_*: the public editor
+      # client, the only one auth 1.1.x creates. Set both HUB_CLIENT_ID and HUB_CLIENT_SECRET only with
+      # the sovereign monorepo auth image, which then creates this seatless client at start-up.
+      AUTH_CLIENT_ID: ${HUB_CLIENT_ID:-self_hosted_client}
+      AUTH_CLIENT_SECRET: ${HUB_CLIENT_SECRET:-self_hosted_secret}
       AUTH_AUTHORITY_SECRET: ${AUTH_AUTHORITY_SECRET}
       AUTH_JWKS_URI: http://auth/.well-known/jwks.json
       DB_VOLTASK_URL: postgres://celestory_admin:${DB_PASSWORD}@db/voltask
@@ -161,6 +169,8 @@ services:
       PROJECT_FILES_PATH: /usr/src/app/projectFiles
       STORAGE_SOLUTION: filesystem
       PROJECT_FILES_PREFIX: /celestory/api/filesystem/
+      # true: no download at export time. Sovereign monorepo generator image only; 1.1.2 ignores it.
+      SOVEREIGN_OFFLINE: ${SOVEREIGN_OFFLINE:-false}
     depends_on:
       api:
         condition: service_healthy
@@ -195,6 +205,13 @@ services:
       API_ACCESS_TOKEN_TTL: 604800
       API_REFRESH_TOKEN_TTL: 1209600
       USE_SELF_HOSTED_CLIENT: "true"
+      # Seatless server-side clients of Voltask and the hub, created at start-up when both the id and the
+      # secret are set (openssl rand -hex 24). Sovereign monorepo auth image only: 1.1.x ignores them, so
+      # leave them empty with the published images (Voltask and the hub then use the public client).
+      VOLTASK_LOCAL_CLIENT_ID: ${VOLTASK_LOCAL_CLIENT_ID:-}
+      VOLTASK_LOCAL_CLIENT_SECRET: ${VOLTASK_LOCAL_CLIENT_SECRET:-}
+      HUB_CLIENT_ID: ${HUB_CLIENT_ID:-}
+      HUB_CLIENT_SECRET: ${HUB_CLIENT_SECRET:-}
       # No mail server on a sovereign install: accounts (including the Voltask admin created
       # at startup) are confirmed at creation, otherwise login fails with "user email not verified".
       AUTO_CONFIRM_USERS: "true"
@@ -241,10 +258,10 @@ services:
       PLUGINS_BUN_URL: http://plugins-bun:8001
       PLUGINS_DENO_URL: http://plugins-deno:8002
       CELESTORY_AUTH_URL: http://auth
-      # Public identifier of the OAuth client that auth seeds with USE_SELF_HOSTED_CLIENT.
-      # It is fixed in the auth image (not read from env): changing it here breaks login.
-      CELESTORY_AUTH_CLIENT_ID: self_hosted_client
-      CELESTORY_AUTH_CLIENT_SECRET: self_hosted_secret
+      # Voltask's seatless client when VOLTASK_LOCAL_CLIENT_* are set (sovereign monorepo auth image, see
+      # auth). Empty: the public editor client self_hosted_client, fixed in auth 1.1.x.
+      CELESTORY_AUTH_CLIENT_ID: ${VOLTASK_LOCAL_CLIENT_ID:-self_hosted_client}
+      CELESTORY_AUTH_CLIENT_SECRET: ${VOLTASK_LOCAL_CLIENT_SECRET:-self_hosted_secret}
       CELESTORY_AUTH_AUDIENCE: self_hosted
       LICENSE_API_URL: http://hub:1402/hub
       PREMISE: on-premise
@@ -310,7 +327,7 @@ services:
       driver: "json-file"
       options:
         max-size: "30m"
-        max-file: "1"
+        max-file: "3"
     healthcheck:
       test: [ "CMD", "curl", "-f", "http://localhost:8001/imap" ]
       retries: 3
@@ -333,11 +350,14 @@ services:
       VOLTASK_SSRF_MODE: enforce
       # Legacy mode runs user code with `deno -A`: keep it off unless an old project needs it.
       VOLTASK_DENO_SANDBOX_ALLOW_LEGACY: "false"
+      # Hosts (host or host:port, comma separated) the strict Deno sandbox may reach; none by default.
+      # Voltask 1.1.0+ only.
+      VOLTASK_DENO_SANDBOX_ALLOW_NET: ${VOLTASK_DENO_SANDBOX_ALLOW_NET:-}
     logging:
       driver: "json-file"
       options:
         max-size: "30m"
-        max-file: "1"
+        max-file: "3"
     healthcheck:
       test: [ "CMD", "curl", "-f", "http://localhost:8002/deno" ]
       retries: 3
@@ -359,8 +379,9 @@ services:
       DATABASE_URL: postgresql://celestory_admin:${DB_PASSWORD}@db:5432/orchestrator?sslmode=disable
       # Without it the waitForApproval block refuses to run (Voltask 1.1.0+).
       VOLTASK_APPROVAL_SECRET: ${VOLTASK_APPROVAL_SECRET}
-      VOLTASK_APPROVAL_BASE_URL: ${PUBLIC_URL:-http://localhost:1500}/voltask
-      VOLTASK_CALLBACK_BASE_URL: ${PUBLIC_URL:-http://localhost:1500}/voltask
+      # Full public base of each route, used as is (Voltask 1.1.0+).
+      VOLTASK_APPROVAL_BASE_URL: ${PUBLIC_URL:-http://localhost:1500}/voltask/approval
+      VOLTASK_CALLBACK_BASE_URL: ${PUBLIC_URL:-http://localhost:1500}/voltask/callback
     depends_on:
       db:
         condition: service_healthy
