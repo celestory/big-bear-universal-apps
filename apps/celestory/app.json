@@ -61,8 +61,8 @@
       },
       {
         "name": "HUB_ADMIN_USERNAME",
-        "default": "admin@celestory.io",
-        "description": "Hub admin e-mail",
+        "default": "",
+        "description": "Hub admin e-mail. No default: set your own.",
         "required": true
       },
       {
@@ -73,8 +73,8 @@
       },
       {
         "name": "VOLTASK_PREMISE_USER_EMAIL",
-        "default": "admin@voltask.tech",
-        "description": "Voltask admin e-mail",
+        "default": "",
+        "description": "Voltask admin e-mail. No default: set your own.",
         "required": true
       },
       {
@@ -103,32 +103,32 @@
       },
       {
         "name": "VOLTASK_LOCAL_CLIENT_ID",
-        "default": "",
-        "description": "Optional, sovereign monorepo auth image only: id of Voltask's seatless OAuth client (e.g. voltask_local). Set it together with VOLTASK_LOCAL_CLIENT_SECRET; leave both empty with the published 1.1.x images.",
+        "default": "voltask_local",
+        "description": "Id of Voltask's seatless OAuth client (sovereign auth image).",
         "required": false
       },
       {
         "name": "VOLTASK_LOCAL_CLIENT_SECRET",
         "default": "",
-        "description": "Optional, sovereign monorepo auth image only: secret of Voltask's seatless client. Generate with: openssl rand -hex 24.",
-        "required": false
+        "description": "Secret of Voltask's seatless OAuth client, created by the sovereign auth image at start-up. Generate with: openssl rand -hex 24 (hex only). No default: set your own.",
+        "required": true
       },
       {
         "name": "HUB_CLIENT_ID",
-        "default": "",
-        "description": "Optional, sovereign monorepo auth image only: id of the hub's seatless OAuth client (e.g. celestory_hub). Set it together with HUB_CLIENT_SECRET; leave both empty with the published 1.1.x images.",
+        "default": "celestory_hub",
+        "description": "Id of the hub's seatless OAuth client (sovereign auth image).",
         "required": false
       },
       {
         "name": "HUB_CLIENT_SECRET",
         "default": "",
-        "description": "Optional, sovereign monorepo auth image only: secret of the hub's seatless client. Generate with: openssl rand -hex 24.",
-        "required": false
+        "description": "Secret of the hub's seatless OAuth client, created by the sovereign auth image at start-up. Generate with: openssl rand -hex 24 (hex only). No default: set your own.",
+        "required": true
       },
       {
         "name": "SOVEREIGN_OFFLINE",
         "default": "false",
-        "description": "true = no outbound call (frontend and generator; sovereign monorepo images only, 1.1.x ignore it).",
+        "description": "true = no outbound call (frontend, api, auth, generator, hub credits counted locally, Voltask external links hidden; sovereign monorepo images only, 1.1.x ignore it).",
         "required": false
       },
       {
@@ -175,14 +175,176 @@
       },
       {
         "name": "VOLTASK_VERSION",
-        "default": "1.0.8",
-        "description": "Tag of the voltask, voltask-orchestrator, voltask-plugins-bun and voltask-plugins-deno images",
+        "default": "1.1.0",
+        "description": "Tag of the voltask, voltask-orchestrator, voltask-plugins-bun and voltask-plugins-deno images. Voltask 1.1.0 or later is required (health routes); it is not published yet, so the pull fails until it is.",
         "required": false
       },
       {
         "name": "POSTGRES_IMAGE_TAG",
         "default": "1.0.0",
         "description": "celestory/postgres image tag",
+        "required": false
+      },
+      {
+        "name": "AUTH_CORS_REGEX",
+        "default": "",
+        "description": "Anchored JavaScript regex of the origins allowed to call auth, e.g. '^https://celestory\\.example\\.com$'. Empty = every origin.",
+        "required": false
+      },
+      {
+        "name": "AUTH_TRUST_PROXY_HOPS",
+        "default": "2",
+        "description": "Proxies in front of auth: gateway and frontend nginx, plus any proxy before the gateway.",
+        "required": false
+      },
+      {
+        "name": "AUTH_LOGIN_IP_MAX_FAILURES",
+        "default": "10",
+        "description": "Failed sign-ins allowed per IP in the window before a 429 (0 disables the limit).",
+        "required": false
+      },
+      {
+        "name": "AUTH_LOGIN_IP_WINDOW_SECONDS",
+        "default": "900",
+        "description": "Window of the failed sign-in limit, in seconds.",
+        "required": false
+      },
+      {
+        "name": "AUTO_CONFIRM_USERS",
+        "default": "true",
+        "description": "true = accounts are confirmed at creation (no mail server). On an exposed instance this opens sign-ups to anyone who reaches the login page: keep it behind a VPN or a firewall.",
+        "required": false
+      },
+      {
+        "name": "MFA_ENCRYPTION_KEY",
+        "default": "",
+        "description": "Two-factor authentication key, 64 hex chars (openssl rand -hex 32). Empty = MFA unavailable. Back it up: losing it locks the accounts that use MFA.",
+        "required": false
+      },
+      {
+        "name": "PASSKEY_RP_ID",
+        "default": "",
+        "description": "Passkeys: domain of PUBLIC_URL, no scheme and no port. Empty = unavailable.",
+        "required": false
+      },
+      {
+        "name": "PASSKEY_ORIGINS",
+        "default": "",
+        "description": "Passkeys: allowed origins. Empty = unavailable.",
+        "required": false
+      },
+      {
+        "name": "SELF_HOSTED_SIGNUP_ROLE",
+        "default": "user",
+        "description": "Role given to new sign-ups.",
+        "required": false
+      },
+      {
+        "name": "AUTH_AUDIENCE",
+        "default": "self_hosted",
+        "description": "OAuth audience shared by auth, hub, api and Voltask.",
+        "required": false
+      },
+      {
+        "name": "DB_USERNAME",
+        "default": "celestory_admin",
+        "description": "PostgreSQL user.",
+        "required": false
+      },
+      {
+        "name": "SERVER_NAME",
+        "default": "localhost",
+        "description": "Gateway server_name.",
+        "required": false
+      },
+      {
+        "name": "GATEWAY_PORT",
+        "default": "1500",
+        "description": "Host port of the gateway.",
+        "required": false
+      },
+      {
+        "name": "FAL_API_KEY",
+        "default": "",
+        "description": "fal.ai key (cloud image, video and sound generation). Leave empty on a sovereign install.",
+        "required": false
+      },
+      {
+        "name": "AI_TEXT_BASE_URL",
+        "default": "",
+        "description": "OpenAI compatible server (Ollama, vLLM...) used as default text model, e.g. http://<host>:11434/v1.",
+        "required": false
+      },
+      {
+        "name": "AI_TEXT_API_KEY",
+        "default": "",
+        "description": "Key of the AI_TEXT_BASE_URL server (none needed for Ollama).",
+        "required": false
+      },
+      {
+        "name": "AI_LOCAL_MODEL_HOSTS",
+        "default": "",
+        "description": "Hosts (host:port, comma separated) local models declared in Admin may reach.",
+        "required": false
+      },
+      {
+        "name": "AI_MODEL_KEY_LOCAL",
+        "default": "",
+        "description": "Key of the local model named LOCAL.",
+        "required": false
+      },
+      {
+        "name": "VOLTASK_IMAGE",
+        "default": "celestory/voltask",
+        "description": "Image name prefix of the Voltask services.",
+        "required": false
+      },
+      {
+        "name": "VOLTASK_BASE_PATH",
+        "default": "/voltask",
+        "description": "Base path of Voltask behind the gateway.",
+        "required": false
+      },
+      {
+        "name": "VOLTASK_AUTH_MODE",
+        "default": "local",
+        "description": "Voltask authentication mode.",
+        "required": false
+      },
+      {
+        "name": "VOLTASK_LICENSE_API_URL",
+        "default": "http://hub:1402/hub",
+        "description": "Licence API used for credits. Set it to an empty value to use Voltask without licence.",
+        "required": false
+      },
+      {
+        "name": "VOLTASK_SSRF_MODE",
+        "default": "enforce",
+        "description": "SSRF guard mode of Voltask, orchestrator and plugins.",
+        "required": false
+      },
+      {
+        "name": "VOLTASK_SSRF_ALLOW",
+        "default": "",
+        "description": "Hosts allowed through the SSRF guard (voltask, orchestrator, plugins-deno).",
+        "required": false
+      },
+      {
+        "name": "VOLTASK_SSRF_DENY",
+        "default": "",
+        "description": "Hosts always refused by the SSRF guard (voltask, orchestrator, plugins-deno).",
+        "required": false
+      },
+      {
+        "name": "VOLTASK_CORS_ORIGINS",
+        "default": "",
+        "description": "Extra allowed origins for the Voltask API and Socket.IO, comma separated.",
+        "required": false
+      },
+      {
+        "name": "VOLTASK_DENO_SANDBOX_ALLOW_LEGACY",
+        "default": "false",
+        "description": "Legacy Deno mode runs user code with deno -A: keep it off unless an old project needs it.",
         "required": false
       }
     ],
@@ -218,7 +380,7 @@
     "path": "",
     "tips": {
       "before_install": {
-        "en_us": "Before installing, generate one value per secret with `openssl rand -hex 32` (hex only) and set it: DB_PASSWORD (db, auth, hub, api, voltask, orchestrator), AUTH_AUTHORITY_SECRET (auth API_AUTHORITY_SECRET, hub, api), HUB_ADMIN_PASSWORD, VOLTASK_PREMISE_USER_PASSWORD, VOLTASK_CREDITS_SECRET, VOLTASK_INTERNAL_SECRET (voltask, plugins-bun, plugins-deno) and VOLTASK_APPROVAL_SECRET. No secret has a default. With the sovereign monorepo auth image only, you may also set VOLTASK_LOCAL_CLIENT_ID/_SECRET and HUB_CLIENT_ID/_SECRET (openssl rand -hex 24), both of each pair or neither. Updating: keep in DB_PASSWORD the password the database was created with. Replace http://localhost:1500 by the public origin of the gateway (without /hub) in the hub ORIGIN, api ORIGIN/CORS, auth SELF_HOSTED_REDIRECT_URI and Voltask URLs. Installation guide: https://documentation.celestory.io/en/article/celestoryvoltask-self-host-11855bd/"
+        "en_us": "Before installing, generate one value per secret with `openssl rand -hex 32` (hex only) and set it: DB_PASSWORD (db, auth, hub, api, voltask, orchestrator), AUTH_AUTHORITY_SECRET (auth API_AUTHORITY_SECRET, hub, api), HUB_ADMIN_PASSWORD, VOLTASK_PREMISE_USER_PASSWORD, VOLTASK_CREDITS_SECRET, VOLTASK_INTERNAL_SECRET (voltask, plugins-bun, plugins-deno) and VOLTASK_APPROVAL_SECRET. Also set VOLTASK_LOCAL_CLIENT_SECRET (auth, voltask) and HUB_CLIENT_SECRET (auth, hub) with `openssl rand -hex 24`, and the two admin e-mails HUB_ADMIN_USERNAME and VOLTASK_PREMISE_USER_EMAIL. No secret has a default, and a service whose secret is empty refuses to start. This app needs the sovereign Celestory images and Voltask 1.1.0 or later. Updating: keep in DB_PASSWORD the password the database was created with. Replace http://localhost:1500 by the public origin of the gateway (without /hub) in the hub ORIGIN, api ORIGIN/CORS, auth SELF_HOSTED_REDIRECT_URI and Voltask URLs. Installation guide: https://documentation.celestory.io/en/article/celestoryvoltask-self-host-11855bd/"
       }
     }
   },

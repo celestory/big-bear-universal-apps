@@ -1,21 +1,33 @@
-# Celestory + Voltask, self-hosted (sovereign) stack, aligned on celestory/self-hosted compose.yml.
+# Celestory + Voltask, self-hosted (sovereign) stack, aligned on celestory/self-hosted compose.yml (bd7486e).
 #
 # Before the first start, set every secret below to a value of its own, generated with
-#   openssl rand -hex 32
-# (hex only: the database password is embedded in connection URLs). No secret has a default.
+#   openssl rand -hex 32        (hex only: the database password is embedded in connection URLs)
+# No secret has a default:
 #   DB_PASSWORD, AUTH_AUTHORITY_SECRET, HUB_ADMIN_PASSWORD, VOLTASK_PREMISE_USER_PASSWORD,
 #   VOLTASK_CREDITS_SECRET, VOLTASK_INTERNAL_SECRET, VOLTASK_APPROVAL_SECRET
-# and PUBLIC_URL to the public origin of the gateway (no trailing slash, no path).
+# and, with `openssl rand -hex 24`: VOLTASK_LOCAL_CLIENT_SECRET, HUB_CLIENT_SECRET.
+# Also set HUB_ADMIN_USERNAME, VOLTASK_PREMISE_USER_EMAIL and PUBLIC_URL (public origin of the
+# gateway, no trailing slash, no path).
 # A service whose secret is empty (or whose database URL has an empty password) refuses to
 # start and logs which variable is missing: each guard checks the values that service receives.
+# CasaOS cannot use `${VAR:?}` interpolation, hence these guards instead of the compose-level check.
+#
+# Requires the sovereign images (auth creates the seatless Voltask and hub clients) and
+# Voltask >= 1.1.0 (/voltask/api/health, /ready, credits and internal secrets).
 #
 # Updating an existing install: DB_PASSWORD must be the password the database was created with
 # (celestory_postgres_password_ before this version), or change it first with ALTER USER.
 #
-# The gateway is the only published port: http://<host>:1500/{celestory,voltask,hub}/
+# The gateway is the only published port: http://<host>:${GATEWAY_PORT:-1500}/{celestory,voltask,hub}/
 # The database has no host port on purpose: it is only reachable inside the stack.
 
 name: celestory-voltask
+
+x-logging: &logging
+  driver: "json-file"
+  options:
+    max-size: "30m"
+    max-file: "3"
 
 services:
 
@@ -23,45 +35,45 @@ services:
     image: celestory/gateway:${CELESTORY_GATEWAY_TAG:-1.1.2}
     container_name: celestory-gateway
     ports:
-      - "1500:80"
+      - "${GATEWAY_PORT:-1500}:80"
     environment:
-      SERVER_NAME: localhost
+      SERVER_NAME: ${SERVER_NAME:-localhost}
       FRONTEND_HOST: frontend
       FRONTEND_PORT: 80
       VOLTASK_HOST: voltask
       VOLTASK_PORT: 1401
       HUB_HOST: hub
       HUB_PORT: 1402
+      CELESTORY_URL: ${PUBLIC_URL:-http://localhost:1500}
     depends_on:
+      hub:
+        condition: service_healthy
       frontend:
         condition: service_healthy
       voltask:
-        condition: service_healthy
-      hub:
-        condition: service_healthy
-      api:
-        condition: service_healthy
-      auth:
-        condition: service_healthy
-      generator:
         condition: service_healthy
     healthcheck:
       test: [ "CMD", "curl", "-f", "http://localhost:80/" ]
       interval: 10s
       timeout: 5s
       retries: 5
+    logging: *logging
     restart: unless-stopped
+    x-casaos:
+      envs:
+        - container: CELESTORY_URL
+          description:
+            en_us: "Public origin of the gateway, without a path (e.g. https://celestory.example.com)"
 
   frontend:
     image: celestory/frontend:${CELESTORY_FRONTEND_TAG:-1.1.4}
     container_name: celestory-frontend
     environment:
-      # Only these are read at runtime (nginx envsubst). The OAuth client and audience
-      # are baked into the image at build time.
+      # Read at runtime (nginx envsubst). The OAuth client and audience are baked into the image at build time.
       CLOUD_API_URL: http://api
       ACCOUNT_API_URL: http://auth
-      # true hides the hosted-service links and every external call. Read at runtime by the sovereign
-      # monorepo frontend image only; 1.1.x ignores it.
+      # true hides the hosted-service links (help, documentation) and every external call (sovereign
+      # monorepo image; older images only honour the OFFLINE build variable).
       SOVEREIGN_OFFLINE: ${SOVEREIGN_OFFLINE:-false}
     depends_on:
       api:
@@ -71,44 +83,48 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+    logging: *logging
     restart: unless-stopped
 
   hub:
     image: celestory/hub:${CELESTORY_HUB_TAG:-1.1.0}
     container_name: celestory-hub
     # Refuse to start while a secret is empty (see header), then run the image's own entrypoint and command.
-    entrypoint: ["sh", "-c", "for v in AUTH_AUTHORITY_SECRET ADMIN_PASSWORD DB_VOLTASK_URL DB_HUB_URL DB_CELESTORY_URL; do x=$$(printenv $$v); case \"$$x\" in \"\"|*:@*) echo \"celestory: $$v is empty, set it (openssl rand -hex 32)\" >&2; exit 1;; esac; done; exec \"$$@\"", "guard", "docker-entrypoint.sh"]
+    entrypoint: ["sh", "-c", "for v in AUTH_AUTHORITY_SECRET AUTH_CLIENT_SECRET ADMIN_USERNAME ADMIN_PASSWORD DB_VOLTASK_URL DB_HUB_URL DB_CELESTORY_URL; do x=$$(printenv $$v); case \"$$x\" in \"\"|*:@*) echo \"celestory: $$v is empty, set it (secrets: openssl rand -hex 32)\" >&2; exit 1;; esac; done; exec \"$$@\"", "guard", "docker-entrypoint.sh"]
     command: ["sh", "-c", "pnpm kysely:migrate latest && node build/index.js"]
     environment:
       PORT: 1402
       # Client mode: licences are imported from the SuperHub. Never true on a customer install.
       SUPER_ADMIN: "false"
+      # true: when the licence authority is unreachable, Voltask credits are counted locally from the
+      # signed licence and reconciled at the next sync.
+      LICENSE_OFFLINE: ${SOVEREIGN_OFFLINE:-false}
       # Public origin of the hub, WITHOUT /hub. An empty ORIGIN broke the hub on 24/11/2026.
       ORIGIN: ${PUBLIC_URL:-http://localhost:1500}
       AUTH_ORIGIN: http://auth
-      AUTH_AUDIENCE: self_hosted
-      # OAuth client of the hub admin sign-in (password grant). Empty HUB_CLIENT_*: the public editor
-      # client, the only one auth 1.1.x creates. Set both HUB_CLIENT_ID and HUB_CLIENT_SECRET only with
-      # the sovereign monorepo auth image, which then creates this seatless client at start-up.
-      AUTH_CLIENT_ID: ${HUB_CLIENT_ID:-self_hosted_client}
-      AUTH_CLIENT_SECRET: ${HUB_CLIENT_SECRET:-self_hosted_secret}
-      AUTH_AUTHORITY_SECRET: ${AUTH_AUTHORITY_SECRET}
+      AUTH_AUDIENCE: ${AUTH_AUDIENCE:-self_hosted}
+      # Seatless hub client, created by the sovereign auth image at start-up.
+      AUTH_CLIENT_ID: ${HUB_CLIENT_ID:-celestory_hub}
+      AUTH_CLIENT_SECRET: ${HUB_CLIENT_SECRET:-}
+      AUTH_AUTHORITY_SECRET: ${AUTH_AUTHORITY_SECRET:-}
       AUTH_JWKS_URI: http://auth/.well-known/jwks.json
-      DB_VOLTASK_URL: postgres://celestory_admin:${DB_PASSWORD}@db/voltask
-      DB_HUB_URL: postgres://celestory_admin:${DB_PASSWORD}@db/hub
-      DB_CELESTORY_URL: postgres://celestory_admin:${DB_PASSWORD}@db/celestory
-      ADMIN_USERNAME: ${HUB_ADMIN_USERNAME:-admin@celestory.io}
-      ADMIN_PASSWORD: ${HUB_ADMIN_PASSWORD}
+      DB_VOLTASK_URL: postgres://${DB_USERNAME:-celestory_admin}:${DB_PASSWORD:-}@db/voltask
+      DB_HUB_URL: postgres://${DB_USERNAME:-celestory_admin}:${DB_PASSWORD:-}@db/hub
+      DB_CELESTORY_URL: postgres://${DB_USERNAME:-celestory_admin}:${DB_PASSWORD:-}@db/celestory
+      ADMIN_USERNAME: ${HUB_ADMIN_USERNAME:-}
+      ADMIN_PASSWORD: ${HUB_ADMIN_PASSWORD:-}
+    # The licence public key is the file /app/certs/license_public.pem, baked into the image.
     depends_on:
       db:
         condition: service_healthy
       auth:
         condition: service_healthy
     healthcheck:
-      test: [ "CMD", "node", "-e", "require('http').get('http://127.0.0.1:1402/')" ]
+      test: [ "CMD", "node", "-e", "require('http').get('http://127.0.0.1:1402/', r => process.exit(r.statusCode < 500 ? 0 : 1)).on('error', () => process.exit(1))" ]
       interval: 10s
       timeout: 5s
       retries: 5
+    logging: *logging
     restart: unless-stopped
     x-casaos:
       envs:
@@ -118,6 +134,9 @@ services:
         - container: AUTH_AUTHORITY_SECRET
           description:
             en_us: "Same value as auth API_AUTHORITY_SECRET. Generate with: openssl rand -hex 32"
+        - container: AUTH_CLIENT_SECRET
+          description:
+            en_us: "Same value as auth HUB_CLIENT_SECRET. Generate with: openssl rand -hex 24"
         - container: ADMIN_USERNAME
           description:
             en_us: "Hub admin e-mail"
@@ -129,7 +148,7 @@ services:
     image: celestory/api:${CELESTORY_API_TAG:-1.1.3}
     container_name: celestory-api
     # Refuse to start while a secret is empty (see header), then run the image's own entrypoint and command.
-    entrypoint: ["sh", "-c", "for v in AUTH_AUTHORITY_SECRET DB_URL; do x=$$(printenv $$v); case \"$$x\" in \"\"|*:@*) echo \"celestory: $$v is empty, set it (openssl rand -hex 32)\" >&2; exit 1;; esac; done; exec \"$$@\"", "guard", "docker-entrypoint.sh"]
+    entrypoint: ["sh", "-c", "for v in AUTH_AUTHORITY_SECRET DB_URL; do x=$$(printenv $$v); case \"$$x\" in \"\"|*:@*) echo \"celestory: $$v is empty, set it (secrets: openssl rand -hex 32)\" >&2; exit 1;; esac; done; exec \"$$@\"", "guard", "docker-entrypoint.sh"]
     command: ["sh", "-c", "yarn sequelize db:migrate && yarn start-production"]
     volumes:
       - celestory-project-files:/app/projectFiles
@@ -139,12 +158,23 @@ services:
       STORAGE_SOLUTION: filesystem
       AUTH_DOMAIN: http://auth
       AUTH_JWKS_URI: http://auth/.well-known/jwks.json
-      AUTH_AUDIENCE: self_hosted
-      AUTH_AUTHORITY_SECRET: ${AUTH_AUTHORITY_SECRET}
-      DB_URL: postgres://celestory_admin:${DB_PASSWORD}@db/celestory
+      AUTH_AUDIENCE: ${AUTH_AUDIENCE:-self_hosted}
+      AUTH_AUTHORITY_SECRET: ${AUTH_AUTHORITY_SECRET:-}
+      DB_URL: postgres://${DB_USERNAME:-celestory_admin}:${DB_PASSWORD:-}@db/celestory
       GENERATOR_URL: http://generator
       ORIGIN: ${PUBLIC_URL:-http://localhost:1500}/celestory/api
       CORS: ${PUBLIC_URL:-http://localhost:1500}
+      # Read by the monorepo api image (sovereign build), ignored by 1.1.x.
+      SOVEREIGN_OFFLINE: ${SOVEREIGN_OFFLINE:-false}
+      SELF_HOSTED_SIGNUP_ROLE: ${SELF_HOSTED_SIGNUP_ROLE:-user}
+      # AI (optional). Cloud: FAL_API_KEY. Sovereign: an OpenAI compatible server (Ollama,
+      # vLLM...) as default text model, and/or local models declared in Admin, restricted
+      # to AI_LOCAL_MODEL_HOSTS; the key of a model named X is read from AI_MODEL_KEY_X.
+      FAL_API_KEY: ${FAL_API_KEY:-}
+      AI_TEXT_BASE_URL: ${AI_TEXT_BASE_URL:-}
+      AI_TEXT_API_KEY: ${AI_TEXT_API_KEY:-}
+      AI_LOCAL_MODEL_HOSTS: ${AI_LOCAL_MODEL_HOSTS:-}
+      AI_MODEL_KEY_LOCAL: ${AI_MODEL_KEY_LOCAL:-}
     depends_on:
       db:
         condition: service_healthy
@@ -153,39 +183,45 @@ services:
       hub:
         condition: service_healthy
     healthcheck:
-      test: [ "CMD", "node", "-e", "require('http').get('http://127.0.0.1:80/')" ]
+      test: [ "CMD", "node", "-e", "require('http').get('http://127.0.0.1:80/', r => process.exit(r.statusCode < 500 ? 0 : 1)).on('error', () => process.exit(1))" ]
       interval: 10s
       timeout: 5s
       retries: 5
+    logging: *logging
     restart: unless-stopped
 
   generator:
     image: celestory/generator:${CELESTORY_GENERATOR_TAG:-1.1.2}
     container_name: celestory-generator
     volumes:
+      # Player files are baked into the image (/tmp/celestory-player-files): do not mount over them.
       - celestory-project-files:/usr/src/app/projectFiles
     environment:
       PORT: 80
       PROJECT_FILES_PATH: /usr/src/app/projectFiles
       STORAGE_SOLUTION: filesystem
       PROJECT_FILES_PREFIX: /celestory/api/filesystem/
-      # true: no download at export time. Sovereign monorepo generator image only; 1.1.2 ignores it.
+      # true: no download at export time (desktop export limited to the runtimes cached in the image).
+      # Sovereign monorepo generator image only; 1.1.2 ignores it.
       SOVEREIGN_OFFLINE: ${SOVEREIGN_OFFLINE:-false}
+      # Public URL of exported archives (monorepo generator; 1.1.2 ignores it).
+      CELESTORY_BUILD_URL: ${PUBLIC_URL:-http://localhost:1500}/celestory/api/filesystem
     depends_on:
       api:
         condition: service_healthy
     healthcheck:
-      test: [ "CMD", "node", "-e", "require('http').get('http://127.0.0.1:80/')" ]
+      test: [ "CMD", "node", "-e", "require('http').get('http://127.0.0.1:80/', r => process.exit(r.statusCode < 500 ? 0 : 1)).on('error', () => process.exit(1))" ]
       interval: 10s
       timeout: 5s
       retries: 5
+    logging: *logging
     restart: unless-stopped
 
   auth:
     image: celestory/auth:${CELESTORY_AUTH_TAG:-1.1.1}
     container_name: celestory-auth
     # Refuse to start while a secret is empty (see header), then run the image's own entrypoint and command.
-    entrypoint: ["sh", "-c", "for v in DB_PASSWORD API_AUTHORITY_SECRET; do x=$$(printenv $$v); case \"$$x\" in \"\"|*:@*) echo \"celestory: $$v is empty, set it (openssl rand -hex 32)\" >&2; exit 1;; esac; done; exec \"$$@\"", "guard", "docker-entrypoint.sh"]
+    entrypoint: ["sh", "-c", "for v in DB_PASSWORD API_AUTHORITY_SECRET VOLTASK_LOCAL_CLIENT_SECRET HUB_CLIENT_SECRET; do x=$$(printenv $$v); case \"$$x\" in \"\"|*:@*) echo \"celestory: $$v is empty, set it (secrets: openssl rand -hex 32)\" >&2; exit 1;; esac; done; exec \"$$@\"", "guard", "docker-entrypoint.sh"]
     # Signing keys persist in celestory-auth-keys and are copied into /app/dist/certs at start,
     # so tokens survive a restart or an update. The volume is not mounted on /app/dist/certs
     # itself: that folder ships public_license.pem in the image, which a bind mount would hide.
@@ -196,36 +232,50 @@ services:
       PORT: 80
       DB_HOST: db
       DB_DATABASE: auth
-      DB_USERNAME: celestory_admin
-      DB_PASSWORD: ${DB_PASSWORD}
-      API_AUTHORITY_SECRET: ${AUTH_AUTHORITY_SECRET}
+      DB_USERNAME: ${DB_USERNAME:-celestory_admin}
+      DB_PASSWORD: ${DB_PASSWORD:-}
+      API_AUTHORITY_SECRET: ${AUTH_AUTHORITY_SECRET:-}
       API_OAUTH_ISSUER: celestory_auth
       SELF_HOSTED_REDIRECT_URI: ${PUBLIC_URL:-http://localhost:1500}/celestory/callback
       GENERATE_KEYS: "true"
       API_ACCESS_TOKEN_TTL: 604800
       API_REFRESH_TOKEN_TTL: 1209600
       USE_SELF_HOSTED_CLIENT: "true"
-      # Seatless server-side clients of Voltask and the hub, created at start-up when both the id and the
-      # secret are set (openssl rand -hex 24). Sovereign monorepo auth image only: 1.1.x ignores them, so
-      # leave them empty with the published images (Voltask and the hub then use the public client).
-      VOLTASK_LOCAL_CLIENT_ID: ${VOLTASK_LOCAL_CLIENT_ID:-}
+      # Server-side clients of Voltask and the hub: auth creates them at start-up and their password grant
+      # needs no licence seat (their secret, unlike the editor's, is not public). Sovereign auth image only.
+      VOLTASK_LOCAL_CLIENT_ID: ${VOLTASK_LOCAL_CLIENT_ID:-voltask_local}
       VOLTASK_LOCAL_CLIENT_SECRET: ${VOLTASK_LOCAL_CLIENT_SECRET:-}
-      HUB_CLIENT_ID: ${HUB_CLIENT_ID:-}
+      HUB_CLIENT_ID: ${HUB_CLIENT_ID:-celestory_hub}
       HUB_CLIENT_SECRET: ${HUB_CLIENT_SECRET:-}
+      # Anchored JavaScript regex of the origins allowed to call auth (empty = every origin).
+      API_CORS_ORIGINS: ${AUTH_CORS_REGEX:-}
+      # Proxies in front of auth: gateway and frontend nginx, plus any proxy before the gateway.
+      API_TRUST_PROXY_HOPS: ${AUTH_TRUST_PROXY_HOPS:-2}
+      # Failed sign-ins allowed per IP in the window before a 429 (0 disables the limit).
+      API_LOGIN_IP_MAX_FAILURES: ${AUTH_LOGIN_IP_MAX_FAILURES:-10}
+      API_LOGIN_IP_WINDOW_SECONDS: ${AUTH_LOGIN_IP_WINDOW_SECONDS:-900}
+      # Two-factor authentication: 32 bytes, 64 hex chars (openssl rand -hex 32). Empty = MFA unavailable.
+      MFA_ENCRYPTION_KEY: ${MFA_ENCRYPTION_KEY:-}
+      # Passkeys: domain of PUBLIC_URL (no scheme, no port) and allowed origins. Empty = unavailable.
+      PASSKEY_RP_ID: ${PASSKEY_RP_ID:-}
+      PASSKEY_ORIGINS: ${PASSKEY_ORIGINS:-}
+      PASSKEY_RP_NAME: ${PASSKEY_RP_NAME:-Celestory}
       # No mail server on a sovereign install: accounts (including the Voltask admin created
       # at startup) are confirmed at creation, otherwise login fails with "user email not verified".
-      AUTO_CONFIRM_USERS: "true"
+      AUTO_CONFIRM_USERS: ${AUTO_CONFIRM_USERS:-true}
       SEND_EMAIL: "false"
-      # Read by the sovereign auth image, ignored by 1.1.x.
+      # Read by the monorepo auth image (sovereign build), ignored by 1.1.x.
       DISABLE_USER_CONNECT_WEBHOOK: "true"
+      SOVEREIGN_OFFLINE: ${SOVEREIGN_OFFLINE:-false}
     depends_on:
       db:
         condition: service_healthy
     healthcheck:
-      test: [ "CMD", "node", "-e", "require('http').get('http://127.0.0.1:80/')" ]
+      test: [ "CMD", "node", "-e", "require('http').get('http://127.0.0.1:80/', r => process.exit(r.statusCode < 500 ? 0 : 1)).on('error', () => process.exit(1))" ]
       interval: 10s
       timeout: 5s
       retries: 5
+    logging: *logging
     restart: unless-stopped
     x-casaos:
       envs:
@@ -238,64 +288,88 @@ services:
         - container: SELF_HOSTED_REDIRECT_URI
           description:
             en_us: "Public origin of the gateway followed by /celestory/callback"
+        - container: VOLTASK_LOCAL_CLIENT_SECRET
+          description:
+            en_us: "Secret of Voltask's seatless client, same value as on voltask. Generate with: openssl rand -hex 24"
+        - container: HUB_CLIENT_SECRET
+          description:
+            en_us: "Secret of the hub's seatless client, same value as hub AUTH_CLIENT_SECRET. Generate with: openssl rand -hex 24"
 
-  # Voltask images stay on 1.0.8 until 1.1.0 is published. The VOLTASK_* secrets and
-  # settings below come from the 1.1.0 compose and are ignored by 1.0.8. When moving to
-  # 1.1.0, switch the healthchecks to /voltask/api/health (voltask) and /ready (orchestrator).
+  # Requires Voltask >= 1.1.0 (tag cut from the `saas` branch): /voltask/api/health, /ready, credits and
+  # internal secrets, Deno sandbox and SSRF guard. That tag is not published yet: until it is, the pull fails.
   voltask:
-    image: celestory/voltask:${VOLTASK_VERSION:-1.0.8}
+    image: ${VOLTASK_IMAGE:-celestory/voltask}:${VOLTASK_VERSION:-1.1.0}
     container_name: celestory-voltask
     # Refuse to start while a secret is empty (see header), then run the image's own entrypoint and command.
-    entrypoint: ["sh", "-c", "for v in DATABASE_URL ORCHESTRATOR_DATABASE_URL PREMISE_USER_PASSWORD VOLTASK_CREDITS_SECRET VOLTASK_INTERNAL_SECRET; do x=$$(printenv $$v); case \"$$x\" in \"\"|*:@*) echo \"celestory: $$v is empty, set it (openssl rand -hex 32)\" >&2; exit 1;; esac; done; exec \"$$@\"", "guard", "/usr/local/bin/docker-entrypoint.sh"]
+    entrypoint: ["sh", "-c", "for v in DATABASE_URL ORCHESTRATOR_DATABASE_URL CELESTORY_AUTH_CLIENT_SECRET PREMISE_USER_EMAIL PREMISE_USER_PASSWORD VOLTASK_CREDITS_SECRET VOLTASK_INTERNAL_SECRET; do x=$$(printenv $$v); case \"$$x\" in \"\"|*:@*) echo \"celestory: $$v is empty, set it (secrets: openssl rand -hex 32)\" >&2; exit 1;; esac; done; exec \"$$@\"", "guard", "/usr/local/bin/docker-entrypoint.sh"]
     command: ["sh", "-c", "bun packages/voltask/src/scripts/migrate.ts latest && bun packages/voltask/dist/index.js"]
     environment:
       PORT: 1401
+      HOST_URL: ${PUBLIC_URL:-http://localhost:1500}
       WEBHOOK_URL: ${PUBLIC_URL:-http://localhost:1500}/voltask
       VOLTASK_URL: http://voltask:1401
-      DATABASE_URL: postgresql://celestory_admin:${DB_PASSWORD}@db:5432/voltask?schema=voltask
+      DATABASE_URL: postgresql://${DB_USERNAME:-celestory_admin}:${DB_PASSWORD:-}@db:5432/voltask?schema=voltask
       ORCHESTRATOR_URL: http://orchestrator:3003
-      ORCHESTRATOR_DATABASE_URL: postgresql://celestory_admin:${DB_PASSWORD}@db:5432/orchestrator?sslmode=disable
+      ORCHESTRATOR_DATABASE_URL: postgresql://${DB_USERNAME:-celestory_admin}:${DB_PASSWORD:-}@db:5432/orchestrator?sslmode=disable
       PLUGINS_BUN_URL: http://plugins-bun:8001
       PLUGINS_DENO_URL: http://plugins-deno:8002
       CELESTORY_AUTH_URL: http://auth
-      # Voltask's seatless client when VOLTASK_LOCAL_CLIENT_* are set (sovereign monorepo auth image, see
-      # auth). Empty: the public editor client self_hosted_client, fixed in auth 1.1.x.
-      CELESTORY_AUTH_CLIENT_ID: ${VOLTASK_LOCAL_CLIENT_ID:-self_hosted_client}
-      CELESTORY_AUTH_CLIENT_SECRET: ${VOLTASK_LOCAL_CLIENT_SECRET:-self_hosted_secret}
-      CELESTORY_AUTH_AUDIENCE: self_hosted
-      LICENSE_API_URL: http://hub:1402/hub
+      # Voltask's own seatless client (see auth), not the editor's public client.
+      CELESTORY_AUTH_CLIENT_ID: ${VOLTASK_LOCAL_CLIENT_ID:-voltask_local}
+      CELESTORY_AUTH_CLIENT_SECRET: ${VOLTASK_LOCAL_CLIENT_SECRET:-}
+      CELESTORY_AUTH_AUDIENCE: ${AUTH_AUDIENCE:-self_hosted}
+      # Empty = credits are not checked against a licence.
+      LICENSE_API_URL: ${VOLTASK_LICENSE_API_URL-http://hub:1402/hub}
       PREMISE: on-premise
-      PREMISE_USER_EMAIL: ${VOLTASK_PREMISE_USER_EMAIL:-admin@voltask.tech}
-      PREMISE_USER_PASSWORD: ${VOLTASK_PREMISE_USER_PASSWORD}
+      PREMISE_USER_EMAIL: ${VOLTASK_PREMISE_USER_EMAIL:-}
+      PREMISE_USER_PASSWORD: ${VOLTASK_PREMISE_USER_PASSWORD:-}
       VOLTASK_REFUSE_DEFAULT_ADMIN_PASSWORD: "true"
-      VOLTASK_AUTH_MODE: local
-      VOLTASK_CREDITS_SECRET: ${VOLTASK_CREDITS_SECRET}
-      VOLTASK_INTERNAL_SECRET: ${VOLTASK_INTERNAL_SECRET}
+      VOLTASK_AUTH_MODE: ${VOLTASK_AUTH_MODE:-local}
+      # true hides the external links (Docs, About, voltask.tech) for an install without Internet.
+      VOLTASK_OFFLINE: ${SOVEREIGN_OFFLINE:-false}
+      VOLTASK_CREDITS_SECRET: ${VOLTASK_CREDITS_SECRET:-}
+      VOLTASK_INTERNAL_SECRET: ${VOLTASK_INTERNAL_SECRET:-}
       STORAGE_DIR: /app/uploads
+      # Behind the gateway: trust one proxy hop for client IPs (login rate limit).
+      VOLTASK_TRUST_PROXY: "1"
+      # Extra allowed origins for the API and Socket.IO, comma separated (HOST_URL is always allowed).
+      VOLTASK_CORS_ORIGINS: ${VOLTASK_CORS_ORIGINS:-}
+      # SSRF guard for the mail relays.
+      VOLTASK_SSRF_MODE: ${VOLTASK_SSRF_MODE:-enforce}
+      VOLTASK_SSRF_ALLOW: ${VOLTASK_SSRF_ALLOW:-}
+      VOLTASK_SSRF_DENY: ${VOLTASK_SSRF_DENY:-}
     volumes:
       - celestory-voltask-uploads:/app/uploads
     depends_on:
+      db:
+        condition: service_healthy
       hub:
+        condition: service_healthy
+      orchestrator:
         condition: service_healthy
       plugins-bun:
         condition: service_healthy
       plugins-deno:
         condition: service_healthy
-      orchestrator:
-        condition: service_healthy
-      db:
-        condition: service_healthy
     healthcheck:
-      test: [ "CMD", "node", "-e", "require('http').get('http://127.0.0.1:1401/voltask')" ]
-      interval: 10s
+      test: [ "CMD", "node", "-e", "require('http').get('http://127.0.0.1:1401${VOLTASK_BASE_PATH:-/voltask}/api/health', r => process.exit(r.statusCode === 200 ? 0 : 1)).on('error', () => process.exit(1))" ]
+      interval: 15s
       timeout: 5s
+      start_period: 60s
       retries: 5
+    logging: *logging
     restart: unless-stopped
     x-casaos:
       envs:
+        - container: HOST_URL
+          description:
+            en_us: "Public origin of the gateway, without a path"
         - container: WEBHOOK_URL
           description:
             en_us: "Public origin of the gateway followed by /voltask"
+        - container: CELESTORY_AUTH_CLIENT_SECRET
+          description:
+            en_us: "Same value as auth VOLTASK_LOCAL_CLIENT_SECRET. Generate with: openssl rand -hex 24"
         - container: PREMISE_USER_EMAIL
           description:
             en_us: "Voltask admin e-mail"
@@ -304,120 +378,130 @@ services:
             en_us: "Voltask admin password. Generate with: openssl rand -hex 32"
         - container: VOLTASK_CREDITS_SECRET
           description:
-            en_us: "Credits secret (Voltask 1.1.0+). Generate with: openssl rand -hex 32"
+            en_us: "Credits secret. Generate with: openssl rand -hex 32"
         - container: VOLTASK_INTERNAL_SECRET
           description:
-            en_us: "Internal secret shared with plugins-bun and plugins-deno (Voltask 1.1.0+). Generate with: openssl rand -hex 32"
+            en_us: "Internal secret shared with plugins-bun and plugins-deno. Generate with: openssl rand -hex 32"
 
   plugins-bun:
-    image: celestory/voltask-plugins-bun:${VOLTASK_VERSION:-1.0.8}
+    image: ${VOLTASK_IMAGE:-celestory/voltask}-plugins-bun:${VOLTASK_VERSION:-1.1.0}
     container_name: celestory-plugins-bun
     # Refuse to start while a secret is empty (see header), then run the image's own entrypoint and command.
-    entrypoint: ["sh", "-c", "for v in VOLTASK_INTERNAL_SECRET; do x=$$(printenv $$v); case \"$$x\" in \"\"|*:@*) echo \"celestory: $$v is empty, set it (openssl rand -hex 32)\" >&2; exit 1;; esac; done; exec \"$$@\"", "guard", "/usr/local/bin/docker-entrypoint.sh"]
+    entrypoint: ["sh", "-c", "for v in VOLTASK_INTERNAL_SECRET; do x=$$(printenv $$v); case \"$$x\" in \"\"|*:@*) echo \"celestory: $$v is empty, set it (secrets: openssl rand -hex 32)\" >&2; exit 1;; esac; done; exec \"$$@\"", "guard", "/usr/local/bin/docker-entrypoint.sh"]
     command: ["bun", "run", "dist/index.js"]
-    restart: unless-stopped
     environment:
       PORT: 8001
-      VOLTASK_INTERNAL_SECRET: ${VOLTASK_INTERNAL_SECRET}
+      VOLTASK_INTERNAL_SECRET: ${VOLTASK_INTERNAL_SECRET:-}
       # The IMAP/SMTP relay lives in the voltask app; the 127.0.0.1 default only works outside Docker.
-      VOLTASK_IMAP_URL: http://voltask:1401/voltask/imap
-      VOLTASK_SMTP_URL: http://voltask:1401/voltask/smtp
-      VOLTASK_SSRF_MODE: enforce
-    logging:
-      driver: "json-file"
-      options:
-        max-size: "30m"
-        max-file: "3"
+      VOLTASK_IMAP_URL: http://voltask:1401${VOLTASK_BASE_PATH:-/voltask}/imap
+      VOLTASK_SMTP_URL: http://voltask:1401${VOLTASK_BASE_PATH:-/voltask}/smtp
+      VOLTASK_SSRF_MODE: ${VOLTASK_SSRF_MODE:-enforce}
     healthcheck:
       test: [ "CMD", "curl", "-f", "http://localhost:8001/imap" ]
-      retries: 3
-      timeout: 60s
       interval: 10s
+      timeout: 10s
       start_period: 10s
-      start_interval: 10s
+      retries: 3
+    logging: *logging
+    restart: unless-stopped
+    x-casaos:
+      envs:
+        - container: VOLTASK_INTERNAL_SECRET
+          description:
+            en_us: "Same value as voltask VOLTASK_INTERNAL_SECRET"
 
   plugins-deno:
-    image: celestory/voltask-plugins-deno:${VOLTASK_VERSION:-1.0.8}
+    image: ${VOLTASK_IMAGE:-celestory/voltask}-plugins-deno:${VOLTASK_VERSION:-1.1.0}
     container_name: celestory-plugins-deno
     # Refuse to start while a secret is empty (see header), then run the image's own entrypoint and command.
-    entrypoint: ["sh", "-c", "for v in VOLTASK_INTERNAL_SECRET; do x=$$(printenv $$v); case \"$$x\" in \"\"|*:@*) echo \"celestory: $$v is empty, set it (openssl rand -hex 32)\" >&2; exit 1;; esac; done; exec \"$$@\"", "guard", "/tini", "--", "docker-entrypoint.sh"]
+    entrypoint: ["sh", "-c", "for v in VOLTASK_INTERNAL_SECRET; do x=$$(printenv $$v); case \"$$x\" in \"\"|*:@*) echo \"celestory: $$v is empty, set it (secrets: openssl rand -hex 32)\" >&2; exit 1;; esac; done; exec \"$$@\"", "guard", "/tini", "--", "docker-entrypoint.sh"]
     command: ["run", "-A", "src/index.ts"]
-    restart: unless-stopped
     environment:
       PORT: 8002
+      # Modules are cached in the image: no update check or registry call at startup.
+      DENO_NO_UPDATE_CHECK: "1"
       VOLTASK_URL: http://voltask:1401
-      VOLTASK_INTERNAL_SECRET: ${VOLTASK_INTERNAL_SECRET}
-      VOLTASK_SSRF_MODE: enforce
+      VOLTASK_INTERNAL_SECRET: ${VOLTASK_INTERNAL_SECRET:-}
+      VOLTASK_SSRF_MODE: ${VOLTASK_SSRF_MODE:-enforce}
+      VOLTASK_SSRF_ALLOW: ${VOLTASK_SSRF_ALLOW:-}
+      VOLTASK_SSRF_DENY: ${VOLTASK_SSRF_DENY:-}
       # Legacy mode runs user code with `deno -A`: keep it off unless an old project needs it.
-      VOLTASK_DENO_SANDBOX_ALLOW_LEGACY: "false"
-      # Hosts (host or host:port, comma separated) the strict Deno sandbox may reach; none by default.
-      # Voltask 1.1.0+ only.
+      VOLTASK_DENO_SANDBOX_ALLOW_LEGACY: ${VOLTASK_DENO_SANDBOX_ALLOW_LEGACY:-false}
+      # Comma separated hosts (host or host:port) the strict Deno sandbox may reach; none by default.
       VOLTASK_DENO_SANDBOX_ALLOW_NET: ${VOLTASK_DENO_SANDBOX_ALLOW_NET:-}
-    logging:
-      driver: "json-file"
-      options:
-        max-size: "30m"
-        max-file: "3"
     healthcheck:
       test: [ "CMD", "curl", "-f", "http://localhost:8002/deno" ]
-      retries: 3
-      timeout: 60s
       interval: 10s
+      timeout: 10s
       start_period: 10s
-      start_interval: 10s
+      retries: 3
+    logging: *logging
+    restart: unless-stopped
+    x-casaos:
+      envs:
+        - container: VOLTASK_INTERNAL_SECRET
+          description:
+            en_us: "Same value as voltask VOLTASK_INTERNAL_SECRET"
 
   orchestrator:
-    image: celestory/voltask-orchestrator:${VOLTASK_VERSION:-1.0.8}
+    image: ${VOLTASK_IMAGE:-celestory/voltask}-orchestrator:${VOLTASK_VERSION:-1.1.0}
     container_name: celestory-orchestrator
     # Refuse to start while a secret is empty (see header), then run the image's own entrypoint and command.
-    entrypoint: ["sh", "-c", "for v in DATABASE_URL VOLTASK_APPROVAL_SECRET; do x=$$(printenv $$v); case \"$$x\" in \"\"|*:@*) echo \"celestory: $$v is empty, set it (openssl rand -hex 32)\" >&2; exit 1;; esac; done; exec \"$$@\"", "guard"]
+    entrypoint: ["sh", "-c", "for v in DATABASE_URL VOLTASK_APPROVAL_SECRET; do x=$$(printenv $$v); case \"$$x\" in \"\"|*:@*) echo \"celestory: $$v is empty, set it (secrets: openssl rand -hex 32)\" >&2; exit 1;; esac; done; exec \"$$@\"", "guard"]
     command: ["sh", "-c", "/app/migrate -path /app/db/migrations -database \"$$DATABASE_URL\" up && /app/orchestrator"]
     # Let running executions finish on `docker compose down` / update (Docker default is 10 s).
     stop_grace_period: 45s
     environment:
       PORT: 3003
-      DATABASE_URL: postgresql://celestory_admin:${DB_PASSWORD}@db:5432/orchestrator?sslmode=disable
-      # Without it the waitForApproval block refuses to run (Voltask 1.1.0+).
-      VOLTASK_APPROVAL_SECRET: ${VOLTASK_APPROVAL_SECRET}
-      # Full public base of each route, used as is (Voltask 1.1.0+).
+      PRODUCTION: "true"
+      DATABASE_URL: postgresql://${DB_USERNAME:-celestory_admin}:${DB_PASSWORD:-}@db:5432/orchestrator?sslmode=disable
+      SHUTDOWN_TIMEOUT: 40s
+      # SSRF guard of the httpRequest block (private, loopback and metadata addresses refused).
+      VOLTASK_SSRF_MODE: ${VOLTASK_SSRF_MODE:-enforce}
+      VOLTASK_SSRF_ALLOW: ${VOLTASK_SSRF_ALLOW:-}
+      VOLTASK_SSRF_DENY: ${VOLTASK_SSRF_DENY:-}
+      # Without it the waitForApproval block refuses to run.
+      VOLTASK_APPROVAL_SECRET: ${VOLTASK_APPROVAL_SECRET:-}
+      # Full public base of each route (the value is used as is, the route path is not appended).
       VOLTASK_APPROVAL_BASE_URL: ${PUBLIC_URL:-http://localhost:1500}/voltask/approval
       VOLTASK_CALLBACK_BASE_URL: ${PUBLIC_URL:-http://localhost:1500}/voltask/callback
     depends_on:
       db:
         condition: service_healthy
     healthcheck:
-      test: [ "CMD", "curl", "-f", "http://localhost:3003/statements" ]
-      retries: 3
-      timeout: 60s
+      test: [ "CMD", "curl", "-f", "http://localhost:3003/ready" ]
       interval: 10s
-      start_period: 10s
-      start_interval: 10s
+      timeout: 10s
+      start_period: 20s
+      retries: 5
+    logging: *logging
     restart: unless-stopped
     x-casaos:
       envs:
         - container: VOLTASK_APPROVAL_SECRET
           description:
-            en_us: "Approval secret (Voltask 1.1.0+). Generate with: openssl rand -hex 32"
+            en_us: "Approval secret. Generate with: openssl rand -hex 32"
 
   db:
     image: celestory/postgres:${POSTGRES_IMAGE_TAG:-1.0.0}
     container_name: celestory-db
     # Refuse to start while a secret is empty (see header), then run the image's own entrypoint and command.
-    entrypoint: ["sh", "-c", "for v in POSTGRES_PASSWORD; do x=$$(printenv $$v); case \"$$x\" in \"\"|*:@*) echo \"celestory: $$v is empty, set it (openssl rand -hex 32)\" >&2; exit 1;; esac; done; exec \"$$@\"", "guard", "docker-entrypoint.sh"]
+    entrypoint: ["sh", "-c", "for v in POSTGRES_PASSWORD; do x=$$(printenv $$v); case \"$$x\" in \"\"|*:@*) echo \"celestory: $$v is empty, set it (secrets: openssl rand -hex 32)\" >&2; exit 1;; esac; done; exec \"$$@\"", "guard", "docker-entrypoint.sh"]
     command: ["postgres"]
     environment:
-      POSTGRES_USER: celestory_admin
+      POSTGRES_USER: ${DB_USERNAME:-celestory_admin}
       # Only applied when the database is first created: on an existing install, keep the old
       # password or change it with ALTER USER before switching.
-      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-}
     volumes:
       - celestory-postgres-data:/var/lib/postgresql/data
     # No ports: the database must not be reachable from outside the stack.
     healthcheck:
-      test: [ "CMD-SHELL", "pg_isready -U celestory_admin" ]
+      test: [ "CMD-SHELL", "pg_isready -U ${DB_USERNAME:-celestory_admin}" ]
       interval: 10s
-      timeout: 60s
-      retries: 3
+      timeout: 5s
+      retries: 5
+    logging: *logging
     restart: unless-stopped
     x-casaos:
       envs:
